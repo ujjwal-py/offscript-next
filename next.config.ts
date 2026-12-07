@@ -4,8 +4,11 @@ const nextConfig: NextConfig = {
   // Emit .next/standalone (server.js + traced node_modules) for the Docker image.
   output: "standalone",
   experimental: {
-    // Opt the app into security-focused upgrade nudges for coding agents.
-    agentUpgrade: "security",
+    // Security-focused upgrade nudges for coding agents. The Playwright dev
+    // server disables them: the nudge exits `next dev` once to print the
+    // advisory, which would kill the server in the middle of a test run.
+    agentUpgrade:
+      process.env.OFFSCRIPT_DISABLE_UPGRADE_NUDGE === "1" ? false : "security",
   },
   images: {
     // Post images live in Supabase Storage (any project URL) or /public/uploads.

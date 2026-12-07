@@ -146,6 +146,28 @@ npm run dev
 
 The app runs on http://localhost:3000 — the API and the UI are served from the same origin, so no CORS configuration is needed.
 
+## End-to-end tests (Playwright)
+
+The suite in `e2e/` drives a real browser against a real server and database. It covers the happy paths of authentication, post CRUD (create with an image → edit → delete) and likes.
+
+```bash
+# One-time: browser binary + a database
+npx playwright install chromium
+npm run docker:db          # Postgres on 127.0.0.1:5432
+npm run db:seed            # only on a fresh database (the likes test needs published posts)
+
+npm run test:e2e           # starts `npm run dev` if nothing is on :3000
+npm run test:e2e:ui        # interactive runner
+npm run test:e2e:report    # open the last HTML report
+```
+
+- `playwright.config.ts` starts the dev server at `http://localhost:3000` unless one is already running, or `PLAYWRIGHT_BASE_URL` points at an existing stack (for example `PLAYWRIGHT_BASE_URL=http://localhost:3000 npm run test:e2e` against the compose deployment).
+- `DATABASE_URL` in `.env` must point at the database that server uses: global setup checks it for seed data and teardown deletes the test accounts from it directly.
+- Tests run one at a time (`workers: 1`) because they share the database and like counts.
+- Every test creates its own `e2e-…@offscript.dev` account. Global teardown deletes those users along with their posts, likes and uploaded images, so seeded data is untouched.
+- Global setup fails with a clear message if Postgres is unreachable or the database has no published posts.
+- On CI, failures keep traces, screenshots and videos in `test-results/` and are retried twice.
+
 ## Docker
 
 A production-style stack (Next.js `standalone` image + Postgres + one-shot migrations) and an optional hot-reloading dev container are defined in `compose.yaml`.

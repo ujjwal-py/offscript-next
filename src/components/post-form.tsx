@@ -119,6 +119,20 @@ function PostForm({ post, usage }: PostFormProps) {
   };
 
   const handleSubmit = async () => {
+    // The submit button is not a native form submission, so `required` alone
+    // cannot block it; check explicitly before calling the API.
+    const missing = [
+      data.title.trim() ? null : "title",
+      (data.description ?? "").trim() ? null : "description",
+    ].filter(Boolean);
+
+    if (missing.length > 0) {
+      toast.error("Required fields are missing", {
+        description: `Please fill in: ${missing.join(", ")}.`,
+      });
+      return;
+    }
+
     const formData = new FormData();
     formData.append("title", data.title);
     formData.append("status", data.status);
@@ -167,7 +181,8 @@ function PostForm({ post, usage }: PostFormProps) {
       <CardContent className="flex w-full flex-col gap-3">
         <div className="flex w-full flex-col gap-2">
           <Label htmlFor="post-title">
-            <span className="text-red-500">*</span> Post Title
+            <span className="text-red-500" aria-hidden="true">*</span> Post Title
+            <span className="sr-only">(required)</span>
           </Label>
           <Input
             id="post-title"
@@ -175,16 +190,21 @@ function PostForm({ post, usage }: PostFormProps) {
             name="title"
             value={data.title}
             onChange={handleChange}
+            aria-required="true"
           />
         </div>
         <div className="flex w-full flex-col gap-2">
-          <Label htmlFor="post-description">Description</Label>
+          <Label htmlFor="post-description">
+            <span className="text-red-500" aria-hidden="true">*</span> Description
+            <span className="sr-only">(required)</span>
+          </Label>
           <Textarea
             id="post-description"
             placeholder="Enter post description"
             name="description"
             value={data.description ?? ""}
             onChange={handleChange}
+            aria-required="true"
           />
         </div>
         <div className="flex w-full flex-col gap-2">
