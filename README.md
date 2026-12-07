@@ -195,6 +195,60 @@ Configuration notes:
 - Set `JWT_SECRET` before exposing the stack anywhere; the compose default is a deliberately insecure placeholder.
 - Auth cookies are issued with `secure: true`, so sign-in works over `http://localhost` but not over a plain-HTTP LAN address.
 
+## Deployment (GitHub Actions → EC2)
+
+`.github/workflows/deploy.yml` runs on every push to `aws-migration` (and from the **Run workflow** button). It never builds on the server:
+
+```
+push ──► GitHub runner: detect host CPU over SSH
+                     ──► docker build (runner + migrator targets, amd64 or arm64)
+                     ──► push ghcr.io/<owner>/<repo>-app:<sha> and -migrator:<sha>
+                     ──► ssh host: git reset --hard origin/aws-migration
+                     ──► scripts/deploy.sh <sha>:
+                           backup → pull → up --no-build → wait healthy
+                           (on failure: restart the previous tag, exit 1)
+```
+
+### One-time server setup
+
+```bash
+sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 git
+sudo usermod -aG docker "$USER"     # log out/in once so it takes effect
+
+sudo mkdir -p /opt/offscript && sudo chown "$USER" /opt/offscript
+git clone https://github.com/ujjwal-py/offscript-next.git /opt/offscript
+cd /opt/offscript && git checkout aws-migration
+
+# Create .env with real values (never committed):
+#   JWT_SECRET="$(openssl rand -hex 32)"
+#   POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB
+```
+
+If the repository is private, the clone and the workflow's `git fetch` need credentials on the host (deploy key or a PAT in the remote URL); a public repo needs none.
+
+### Repository secrets and variables
+
+| Name | Required | Purpose |
+| --- | --- | --- |
+| `EC2_HOST` | yes | public IP or DNS name |
+| `EC2_USER` | yes | ssh user (`ubuntu`, `ec2-user`, …) |
+| `EC2_SSH_KEY` | yes | private key contents |
+| `EC2_PORT` | no | ssh port, default 22 |
+| `GHCR_TOKEN` | no | PAT with `read:packages`, only while the GHCR package is private |
+| `GHCR_USER` | no | username for that PAT |
+| `APP_DIR` (variable) | no | checkout path on the host, default `/opt/offscript` |
+
+Images are pushed to GHCR under `ghcr.io/<owner>/<repo>-app` and `-migrator`. A private package needs `GHCR_TOKEN` so the host can pull; making the packages public removes that step.
+
+### Behaviour worth knowing
+
+- The host keeps its own `.env`, `pgdata` and `uploads`; `git reset --hard` only touches tracked files.
+- Migrations run as part of `docker compose up` (the one-shot `migrate` service), *before* the app starts. A failed migration leaves the old app running and fails the deploy.
+- **Rollback reverts the image, not the schema.** Migrations are additive, so an older image against a newer schema usually still works; they are not reversed.
+- The health gate is the same `/v1` check the container healthcheck uses; a red container triggers the rollback instead of leaving a broken deploy.
+- The deploy is serialised (`concurrency`), so two pushes can't fight over the same stack.
+- TLS still has to be put in front of the app on the box (Caddy/nginx), since auth cookies are `secure: true`.
+
 ## Image storage
 
 Post images are stored on the server's own disk — no external bucket or credentials.

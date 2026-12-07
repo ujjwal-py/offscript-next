@@ -1,0 +1,183 @@
+name: Deploy
+
+# Builds both production images on GitHub's runners, pushes them to GHCR, then
+# asks the EC2 host to pull and restart. The host never compiles anything, so a
+# 2 vCPU instance is enough. The CPU architecture is detected over SSH, so this
+# works on x86 (t3/m5) and Graviton (t4g/m7g) without editing the file.
+#
+# Repository secrets:
+#   EC2_HOST       public IP or DNS name
+#   EC2_USER       ssh user (ubuntu / ec2-user)
+#   EC2_SSH_KEY    private key contents
+#   EC2_PORT       optional, default 22
+#   GHCR_TOKEN     optional PAT with read:packages, only while the GHCR package
+#                  is private (default). Public packages need no token.
+#   GHCR_USER      optional username for that PAT, defaults to the triggering actor
+#
+# Repository variable:
+#   APP_DIR        checkout path on the host, default /opt/offscript
+on:
+  push:
+    branches: [aws-migration]
+  workflow_dispatch:
+
+# Never let two deploys interleave on the same host.
+concurrency:
+  group: deploy-aws-migration
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  preflight:
+    name: Check host
+    runs-on: ubuntu-latest
+    outputs:
+      platform: ${{ steps.arch.outputs.platform }}
+    steps:
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          HOST: ${{ secrets.EC2_HOST }}
+          PORT: ${{ secrets.EC2_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # Pinning the host key properly would need a known_hosts secret; this
+          # is trust-on-first-use and still protects against later changes.
+          ssh-keyscan -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Detect CPU architecture and check Docker
+        id: arch
+        env:
+          HOST: ${{ secrets.EC2_HOST }}
+          USER_NAME: ${{ secrets.EC2_USER }}
+          PORT: ${{ secrets.EC2_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          ssh_host="$USER_NAME@$HOST"
+
+          machine=$(ssh -i ~/.ssh/deploy_key -p "$PORT" "$ssh_host" 'uname -m' | tr -d '\r')
+
+          if ! ssh -i ~/.ssh/deploy_key -p "$PORT" "$ssh_host" 'docker compose version' > /dev/null; then
+            echo "::error::'docker compose' is not available for $USER_NAME on $HOST"
+            exit 1
+          fi
+
+          case "$machine" in
+            x86_64|amd64) platform=linux/amd64 ;;
+            aarch64|arm64) platform=linux/arm64 ;;
+            *) echo "::error::Unsupported host architecture: $machine"; exit 1 ;;
+          esac
+
+          echo "Host is $machine -> building $platform"
+          echo "platform=$platform" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build and push images
+    needs: preflight
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image names
+        # GHCR paths must be lowercase; repository names are not guaranteed to be.
+        run: echo "IMAGE_PREFIX=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: Build app image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runner
+          platforms: ${{ needs.preflight.outputs.platform }}
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-app:${{ github.sha }}
+            ${{ env.IMAGE_PREFIX }}-app:latest
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,mode=max,scope=app
+
+      - name: Build migrator image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: migrator
+          platforms: ${{ needs.preflight.outputs.platform }}
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-migrator:${{ github.sha }}
+            ${{ env.IMAGE_PREFIX }}-migrator:latest
+          cache-from: type=gha,scope=migrator
+          cache-to: type=gha,mode=max,scope=migrator
+
+  deploy:
+    name: Deploy to EC2
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+    # Remove this line if you do not want GitHub's approval gate / deploy log.
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          HOST: ${{ secrets.EC2_HOST }}
+          PORT: ${{ secrets.EC2_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Log in to GHCR on the host
+        env:
+          HOST: ${{ secrets.EC2_HOST }}
+          USER_NAME: ${{ secrets.EC2_USER }}
+          PORT: ${{ secrets.EC2_PORT || '22' }}
+          TOKEN: ${{ secrets.GHCR_TOKEN }}
+          GHCR_USER: ${{ secrets.GHCR_USER || github.actor }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TOKEN:-}" ]; then
+            echo "GHCR_TOKEN not set - assuming the package is public or the host is already logged in"
+            exit 0
+          fi
+          # The token goes over stdin, never as an argument (visible in ps).
+          printf '%s' "$TOKEN" | ssh -i ~/.ssh/deploy_key -p "$PORT" "$USER_NAME@$HOST" \
+            "docker login ${{ env.REGISTRY }} -u '$GHCR_USER' --password-stdin"
+
+      - name: Deploy
+        env:
+          HOST: ${{ secrets.EC2_HOST }}
+          USER_NAME: ${{ secrets.EC2_USER }}
+          PORT: ${{ secrets.EC2_PORT || '22' }}
+          APP_DIR: ${{ vars.APP_DIR || '/opt/offscript' }}
+          BRANCH: ${{ github.ref_name }}
+          TAG: ${{ github.sha }}
+          IMAGE_PREFIX: ${{ env.REGISTRY }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          prefix=$(printf '%s' "$IMAGE_PREFIX" | tr '[:upper:]' '[:lower:]')
+          # The checkout is updated first so deploy.sh always matches compose
+          # files at the commit being released.
+          ssh -i ~/.ssh/deploy_key -p "$PORT" "$USER_NAME@$HOST" \
+            "cd '$APP_DIR' && git fetch --prune origin && git reset --hard 'origin/$BRANCH' &&
+             IMAGE_PREFIX='$prefix' ./scripts/deploy.sh '$TAG'"

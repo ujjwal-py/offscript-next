@@ -52,6 +52,8 @@ next-env.d.ts
 
 # backups written by scripts/backup.sh
 /backups/
+# last successfully deployed image tag (written on the server by scripts/deploy.sh)
+/.deployed-tag
 
 # editor / OS
 .idea/

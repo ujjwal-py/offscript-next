@@ -1,0 +1,16 @@
+# Production overlay: run the images CI built instead of building on the host.
+#
+#   docker compose -f compose.yaml -f compose.prod.yaml pull app migrate
+#   TAG=<git sha> docker compose -f compose.yaml -f compose.prod.yaml up -d --no-build
+#
+# scripts/deploy.sh does that for you, including the health check and rollback.
+# The `build:` sections in compose.yaml stay but are never used here because
+# every command passes --no-build; --build would silently shadow these images.
+services:
+  migrate:
+    image: ${IMAGE_PREFIX:-ghcr.io/ujjwal-py/offscript-next}-migrator:${TAG:-latest}
+    pull_policy: always
+
+  app:
+    image: ${IMAGE_PREFIX:-ghcr.io/ujjwal-py/offscript-next}-app:${TAG:-latest}
+    pull_policy: always
