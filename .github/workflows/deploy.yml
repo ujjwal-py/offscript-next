@@ -1,27 +1,10 @@
 name: Deploy
 
-# Builds both production images on GitHub's runners, pushes them to GHCR, then
-# asks the EC2 host to pull and restart. The host never compiles anything, so a
-# 2 vCPU instance is enough. The CPU architecture is detected over SSH, so this
-# works on x86 (t3/m5) and Graviton (t4g/m7g) without editing the file.
-#
-# Repository secrets:
-#   EC2_HOST       public IP or DNS name
-#   EC2_USER       ssh user (ubuntu / ec2-user)
-#   EC2_SSH_KEY    private key contents
-#   EC2_PORT       optional, default 22
-#   GHCR_TOKEN     optional PAT with read:packages, only while the GHCR package
-#                  is private (default). Public packages need no token.
-#   GHCR_USER      optional username for that PAT, defaults to the triggering actor
-#
-# Repository variable:
-#   APP_DIR        checkout path on the host, default /opt/offscript
 on:
   push:
     branches: [aws-migration]
   workflow_dispatch:
 
-# Never let two deploys interleave on the same host.
 concurrency:
   group: deploy-aws-migration
   cancel-in-progress: false
@@ -34,8 +17,12 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   preflight:
     name: Check host
+    needs: test
     runs-on: ubuntu-latest
     outputs:
       platform: ${{ steps.arch.outputs.platform }}
@@ -50,11 +37,9 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          # Pinning the host key properly would need a known_hosts secret; this
-          # is trust-on-first-use and still protects against later changes.
           ssh-keyscan -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: Detect CPU architecture and check Docker
+      - name: Detect architecture and check Docker
         id: arch
         env:
           HOST: ${{ secrets.EC2_HOST }}
@@ -97,7 +82,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Compute image names
-        # GHCR paths must be lowercase; repository names are not guaranteed to be.
+        # GHCR requires lowercase repository names.
         run: echo "IMAGE_PREFIX=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
       - name: Build app image
@@ -130,7 +115,6 @@ jobs:
     name: Deploy to EC2
     needs: [preflight, build]
     runs-on: ubuntu-latest
-    # Remove this line if you do not want GitHub's approval gate / deploy log.
     environment: production
     steps:
       - uses: actions/checkout@v4
@@ -160,7 +144,7 @@ jobs:
             echo "GHCR_TOKEN not set - assuming the package is public or the host is already logged in"
             exit 0
           fi
-          # The token goes over stdin, never as an argument (visible in ps).
+          # Pass the token on stdin so it never appears in the process list.
           printf '%s' "$TOKEN" | ssh -i ~/.ssh/deploy_key -p "$PORT" "$USER_NAME@$HOST" \
             "docker login ${{ env.REGISTRY }} -u '$GHCR_USER' --password-stdin"
 
@@ -176,8 +160,6 @@ jobs:
         run: |
           set -euo pipefail
           prefix=$(printf '%s' "$IMAGE_PREFIX" | tr '[:upper:]' '[:lower:]')
-          # The checkout is updated first so deploy.sh always matches compose
-          # files at the commit being released.
           ssh -i ~/.ssh/deploy_key -p "$PORT" "$USER_NAME@$HOST" \
             "cd '$APP_DIR' && git fetch --prune origin && git reset --hard 'origin/$BRANCH' &&
              IMAGE_PREFIX='$prefix' ./scripts/deploy.sh '$TAG'"

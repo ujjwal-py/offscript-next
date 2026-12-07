@@ -167,6 +167,7 @@ npm run test:e2e:report    # open the last HTML report
 - Every test creates its own `e2e-…@offscript.dev` account. Global teardown deletes those users along with their posts, likes and uploaded images, so seeded data is untouched.
 - Global setup fails with a clear message if Postgres is unreachable or the database has no published posts.
 - On CI, failures keep traces, screenshots and videos in `test-results/` and are retried twice.
+- `.github/workflows/test.yml` runs the suite against a `postgres:17` service on pull requests, and `deploy.yml` calls it before shipping.
 
 ## Docker
 
@@ -219,10 +220,11 @@ Configuration notes:
 
 ## Deployment (GitHub Actions → EC2)
 
-`.github/workflows/deploy.yml` runs on every push to `aws-migration` (and from the **Run workflow** button). It never builds on the server:
+`.github/workflows/deploy.yml` runs on every push to `aws-migration` (and from the **Run workflow** button). It runs the `test.yml` workflow first and aborts if it fails, then never builds on the server:
 
 ```
-push ──► GitHub runner: detect host CPU over SSH
+push ──► test.yml: lint, typecheck, build, e2e (Postgres service)
+                     ──► GitHub runner: detect host CPU over SSH
                      ──► docker build (runner + migrator targets, amd64 or arm64)
                      ──► push ghcr.io/<owner>/<repo>-app:<sha> and -migrator:<sha>
                      ──► ssh host: git reset --hard origin/aws-migration
