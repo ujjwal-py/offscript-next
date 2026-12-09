@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { requireAuthUser } from "@/lib/auth";
-import { createPost } from "@/lib/services/posts";
+import { createPost, moderatePendingPost } from "@/lib/services/posts";
 import { errorResponse, parsePostForm } from "@/lib/route-utils";
 import { createPostSchema } from "@/lib/validation";
 
@@ -16,7 +16,7 @@ export async function POST(request: NextRequest) {
     const formData = await request.formData();
     const { data, image } = await parsePostForm(formData, createPostSchema);
     const post = await createPost(authUser.user_id, data, image);
-    return NextResponse.json(post);
+    return NextResponse.json(await moderatePendingPost(post));
   } catch (err) {
     return errorResponse(err);
   }

@@ -4,6 +4,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { CustomError, NotFoundError } from "@/lib/errors";
 import { buildPostWhere } from "@/lib/search";
 import { deletePostImage, uploadPostImage } from "@/lib/storage";
+import { decideModeration, moderatePost } from "@/lib/moderation";
 import type { PostImageFile } from "@/lib/route-utils";
 import type { NewPostBody, UpdatePostBody } from "@/lib/validation";
 import type { AdminPost, AdminStatus, DraftPost, HomePost, OrderTypes, PublishedPost, SortTypes } from "@/lib/types";
@@ -658,6 +659,47 @@ export async function dislikePost(userId: string, id: string): Promise<{ message
   revalidateTag("posts", { expire: 0 });
   revalidateTag("user-posts", { expire: 0 });
   return { message: "Post disliked successfully" };
+}
+
+/**
+ * Auto-moderate a just-submitted post.
+ *
+ * Returns the post unchanged when the verdict is inconclusive, so failures and
+ * low-confidence results stay in the admin queue. Never throws: moderation must
+ * not turn a successful submission into a 500.
+ */
+export async function moderatePendingPost(post: DraftPost): Promise<DraftPost> {
+  if (post.status !== "PENDING") return post;
+
+  try {
+    const result = await moderatePost({
+      title: post.title,
+      description: post.description,
+      tags: post.tags,
+      imageUrl: post.imageUrl ?? null,
+    });
+    const status = decideModeration(result);
+    console.info(
+      `[moderation] post=${post.id} verdict=${result.verdict} confidence=${result.confidence.toFixed(2)} -> ${status ?? "PENDING"} (${result.reason})`
+    );
+    if (!status) return post;
+
+    // Only touch the post while it is still awaiting review, so an admin who
+    // acted in the meantime is never overwritten.
+    const { count } = await prisma.posts.updateMany({
+      where: { id: post.id, status: "PENDING" },
+      data: { status },
+    });
+    if (count === 0) return post;
+
+    revalidateTag("posts", { expire: 0 });
+    revalidateTag("user-posts", { expire: 0 });
+    revalidateTag("admin-posts", { expire: 0 });
+    return { ...post, status };
+  } catch (error) {
+    console.error(`[moderation] post=${post.id} failed`, error);
+    return post;
+  }
 }
 
 /** PUT /v1/admin/posts/:id/status — approve / reject a post. */

@@ -64,16 +64,21 @@ offscript-next/
 - Edit posts owned by the current user
 - Delete user-owned posts
 - Save posts as `DRAFT`, submit them for moderation as `PENDING`
-- Admin moderation statuses: `PUBLISHED`, `REJECTED`, and `REMOVED`
+- Submitted posts are auto-moderated (text + image) and published or rejected;
+  inconclusive verdicts stay `PENDING` for an admin
+- Admin moderation statuses: `PUBLISHED` and `REJECTED`
 - Status badges on draft, pending, and published post cards
 - Post ownership enforced by authenticated routes
 
 ### Admin moderation
 
+- Posts submitted for review are checked by a vision model before a human sees
+  them: an explicit verdict publishes or rejects the post, anything uncertain
+  stays `PENDING` (fail-open, never auto-reject on an API failure)
 - Dedicated admin dashboard at `/admin` (ADMIN role only)
 - View all pending posts, inspect full content in a full-screen dialog
 - Approve (`PUBLISHED`) or reject (`REJECTED`) pending posts
-- Search published posts by title and remove them (`REMOVED`)
+- Search published posts by title and remove them
 - Protected by `proxy.ts`, server-side role checks and the `requireAdminUser` API guard
 
 ### Search, sorting, and pagination
@@ -131,9 +136,17 @@ Create `.env` from `.env.example`:
 DATABASE_URL="postgresql://user:password@host:5432/database?schema=public"
 JWT_SECRET="replace-with-a-long-random-secret"
 UPLOAD_DIR="uploads"
+
+# Optional: auto-moderation of submitted posts (OpenRouter)
+MODERATION_ENABLED="true"
+OPENROUTER_API_KEY="sk-or-..."
+MODERATION_MODEL="google/gemma-3-27b-it:free"
+MODERATION_CONFIDENCE="0.7"
 ```
 
-`UPLOAD_DIR` is where post images are written; it defaults to `uploads/` in the project directory and the Docker stack uses `/app/uploads`. Never expose `DATABASE_URL` or `JWT_SECRET` to the client.
+`UPLOAD_DIR` is where post images are written; it defaults to `uploads/` in the project directory and the Docker stack uses `/app/uploads`. Never expose `DATABASE_URL`, `JWT_SECRET` or `OPENROUTER_API_KEY` to the client.
+
+Auto-moderation is off unless `MODERATION_ENABLED="true"` and both the key and model are set. Optional tuning: `MODERATION_TIMEOUT_MS` (default 20000) and `OPENROUTER_BASE_URL` (default `https://openrouter.ai/api/v1`, useful for pointing tests at a stub).
 
 ## Run locally
 
@@ -322,6 +335,8 @@ The API lives under `/v1` and matches the original Express server exactly:
 | `GET`    | `/v1/user/search/posts`        | Required  |
 | `POST`   | `/v1/posts/:id/like`           | Required  |
 | `DELETE` | `/v1/posts/:id/dislike`        | Required  |
+
+`POST /v1/post` and `PUT /v1/posts/:id` return the stored post. When auto-moderation is enabled, a submitted (`PENDING`) post may come back already as `PUBLISHED` or `REJECTED`; an inconclusive verdict leaves it `PENDING` for an admin.
 
 ### Admin
 

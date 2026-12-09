@@ -3,5 +3,12 @@ export const config = {
   database_url: process.env.DATABASE_URL || "",
   /** Directory (on disk) where post images are stored. Served at /uploads. */
   upload_dir: process.env.UPLOAD_DIR || "uploads",
-  node_env: process.env.NODE_ENV || "development"
+  node_env: process.env.NODE_ENV || "development",
+  /** Auto-moderation is opt-in: requires the flag, a key and a model. */
+  moderation_enabled: process.env.MODERATION_ENABLED === "true",
+  moderation_model: process.env.MODERATION_MODEL || "google/gemma-3-27b-it:free",
+  moderation_confidence: Number(process.env.MODERATION_CONFIDENCE ?? 0.7),
+  moderation_timeout_ms: Number(process.env.MODERATION_TIMEOUT_MS ?? 20000),
+  openrouter_api_key: process.env.OPENROUTER_API_KEY || "",
+  openrouter_base_url: process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1"
 };
