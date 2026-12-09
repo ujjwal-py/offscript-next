@@ -56,6 +56,14 @@ test("decideModeration honours a custom threshold", () => {
   assert.equal(decideModeration({ verdict: "approve", confidence: 0.5, reason: "" }, 0.6), null);
 });
 
+test("buildModerationMessages states the policy for tags and explicit content", () => {
+  const [system] = buildModerationMessages(subject, null);
+  assert.equal(system.role, "system");
+  assert.match(system.content, /Tags are part of the submission/);
+  assert.match(system.content, /sexual content or nudity of any kind/);
+  assert.match(system.content, /JSON only/);
+});
+
 test("buildModerationMessages sends text only when there is no image", () => {
   const messages = buildModerationMessages(subject, null);
   assert.equal(messages.length, 2);

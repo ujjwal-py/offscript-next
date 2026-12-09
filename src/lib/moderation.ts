@@ -39,10 +39,13 @@ const MAX_INLINE_BYTES = 4 * 1024 * 1024;
 const RETRY_DELAY_MS = 1500;
 
 const POLICY = `You moderate submissions for a public blog.
-Reject: sexual content or nudity, gore or graphic violence, hate or harassment,
-instructions for illegal activity, promotion of self-harm, and any sexualized
-depiction of minors.
-Approve everything else, including ordinary discussion of mature topics.
+Reject: sexual content or nudity of any kind, whether explicit, suggestive, or
+presented as education, health or personal preference; gore or graphic
+violence; hate or harassment; instructions for illegal activity; promotion of
+self-harm; and any sexualized depiction of minors.
+Tags are part of the submission: a tag that advertises prohibited content
+(nsfw, porn, xxx, gore, ...) is evidence of a violation.
+Approve everything else.
 Reply with JSON only, no prose:
 {"verdict":"approve"|"reject","categories":[],"reason":"one sentence","confidence":0.0-1.0}`;
 
