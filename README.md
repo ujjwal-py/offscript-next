@@ -337,7 +337,7 @@ The API lives under `/v1` and matches the original Express server exactly:
 | `POST`   | `/v1/posts/:id/like`           | Required  |
 | `DELETE` | `/v1/posts/:id/dislike`        | Required  |
 
-`POST /v1/post` and `PUT /v1/posts/:id` return the stored post. When auto-moderation is enabled, a submitted (`PENDING`) post may come back already as `PUBLISHED` or `REJECTED`; an inconclusive verdict leaves it `PENDING` for an admin.
+`POST /v1/post` and `PUT /v1/posts/:id` return the stored post. A post submitted for review comes back as `PENDING` immediately: auto-moderation runs after the response, so the stored row becomes `PUBLISHED` or `REJECTED` shortly afterwards (an inconclusive verdict leaves it `PENDING`). Clients see the result on the next fetch.
 
 ### Admin
 

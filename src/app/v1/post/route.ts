@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { requireAuthUser } from "@/lib/auth";
 import { createPost, moderatePendingPost } from "@/lib/services/posts";
 import { errorResponse, parsePostForm } from "@/lib/route-utils";
@@ -16,7 +16,9 @@ export async function POST(request: NextRequest) {
     const formData = await request.formData();
     const { data, image } = await parsePostForm(formData, createPostSchema);
     const post = await createPost(authUser.user_id, data, image);
-    return NextResponse.json(await moderatePendingPost(post));
+    // Moderation runs after the response so submitting never waits on the model.
+    if (post.status === "PENDING") after(() => moderatePendingPost(post));
+    return NextResponse.json(post);
   } catch (err) {
     return errorResponse(err);
   }

@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { requireAuthUser } from "@/lib/auth";
 import { editPost, getSingleHomePost, moderatePendingPost } from "@/lib/services/posts";
 import { errorResponse, parsePostForm } from "@/lib/route-utils";
@@ -27,7 +27,8 @@ export async function PUT(request: NextRequest, ctx: RouteContext<"/v1/posts/[id
     const formData = await request.formData();
     const { data, image } = await parsePostForm(formData, updatePostSchema);
     const post = await editPost(authUser.user_id, id, data, image);
-    return NextResponse.json(await moderatePendingPost(post));
+    if (post.status === "PENDING") after(() => moderatePendingPost(post));
+    return NextResponse.json(post);
   } catch (err) {
     return errorResponse(err);
   }

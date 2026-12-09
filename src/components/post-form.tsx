@@ -153,7 +153,18 @@ function PostForm({ post, usage }: PostFormProps) {
       }
       dialog?.close();
       router.refresh();
-      toast.success("Post created Successfully");
+
+      // Review submissions are moderated after the response; the status is
+      // final only after a refresh, so the toast says what was sent, not what
+      // the verifier decided.
+      if (data.status === "PENDING") {
+        toast.success(
+          usage === "create" ? "Post created and sent for review" : "Post updated and sent for review",
+          { description: "Refresh My posts to see whether it was approved." }
+        );
+      } else {
+        toast.success(usage === "create" ? "Draft saved" : "Post updated");
+      }
     } catch {
       // The api client already displayed the error toast.
     }

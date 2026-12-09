@@ -71,7 +71,7 @@ test.describe("posts", () => {
     expect(created.tags).toEqual(expect.arrayContaining(["e2e", "happy-path"]));
     expect(created.imageUrl).toMatch(/^\/uploads\/[0-9a-f-]+\.webp$/);
 
-    await expect(page.getByText("Post created Successfully")).toBeVisible();
+    await expect(page.getByText("Draft saved")).toBeVisible();
     await expect(dialog).toBeHidden();
 
     const card = postCard(page, title);
@@ -129,7 +129,7 @@ test.describe("posts", () => {
       .getByRole("button", { name: "Submit for review", exact: true })
       .click();
 
-    await expect(page.getByText("Post created Successfully")).toBeVisible();
+    await expect(page.getByText("Post created and sent for review")).toBeVisible();
     await expect(dialog).toBeHidden();
 
     const card = postCard(page, title);
