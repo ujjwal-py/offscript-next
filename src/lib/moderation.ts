@@ -174,58 +174,74 @@ type CompletionBody = {
 
 async function requestCompletion(messages: ChatMessage[]): Promise<string | null> {
   const url = `${config.openrouter_base_url.replace(/\/$/, "")}/chat/completions`;
-  const body: CompletionBody = {
-    model: config.moderation_model,
-    temperature: 0,
-    response_format: { type: "json_object" },
-    messages,
-  };
+  // Total wall clock across all models, so a slow free endpoint cannot stall a
+  // submission indefinitely.
+  const startedAt = Date.now();
+  const budgetMs = Math.max(config.moderation_timeout_ms, 15_000);
+  const models = [config.moderation_model, ...config.moderation_fallback_models].filter(
+    (model, index, all) => model && all.indexOf(model) === index
+  );
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${config.openrouter_api_key}`,
-          "x-title": "Offscript",
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(config.moderation_timeout_ms),
-      });
+  for (const model of models) {
+    const body: CompletionBody = {
+      model,
+      temperature: 0,
+      response_format: { type: "json_object" },
+      messages,
+    };
 
-      // Some free endpoints reject JSON mode; one plain retry usually works.
-      if (response.status === 400 && body.response_format) {
-        delete body.response_format;
-        continue;
-      }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const remaining = budgetMs - (Date.now() - startedAt);
+      if (remaining < 1_000) return null;
 
-      if (response.status === 429 || response.status >= 500) {
-        console.warn(`[moderation] upstream ${response.status}, attempt ${attempt + 1}`);
-        if (attempt === 0) {
-          await sleep(RETRY_DELAY_MS);
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${config.openrouter_api_key}`,
+            "x-title": "Offscript",
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(remaining),
+        });
+
+        // Some free endpoints reject JSON mode; one plain retry usually works.
+        if (response.status === 400 && body.response_format) {
+          delete body.response_format;
           continue;
         }
-        return null;
-      }
 
-      if (!response.ok) {
-        console.warn(`[moderation] upstream ${response.status}: ${(await response.text()).slice(0, 200)}`);
-        return null;
-      }
+        // Model retired or unavailable for free: try the next one.
+        if (response.status === 404 || response.status === 400) {
+          console.warn(`[moderation] ${model} unavailable (${response.status}), trying next model`);
+          break;
+        }
 
-      const payload = (await response.json()) as {
-        choices?: Array<{ message?: { content?: unknown } }>;
-      };
-      const content = payload.choices?.[0]?.message?.content;
-      return typeof content === "string" ? content : null;
-    } catch (error) {
-      console.warn(`[moderation] request failed on attempt ${attempt + 1}`, error);
-      if (attempt === 0) {
-        await sleep(RETRY_DELAY_MS);
-        continue;
+        if (response.status === 429 || response.status >= 500) {
+          console.warn(`[moderation] ${model} upstream ${response.status}, attempt ${attempt + 1}`);
+          if (attempt === 0) {
+            await sleep(Math.min(RETRY_DELAY_MS, Math.max(budgetMs - (Date.now() - startedAt), 0)));
+            continue;
+          }
+          break;
+        }
+
+        if (!response.ok) {
+          console.warn(`[moderation] ${model} rejected: ${response.status} ${(await response.text()).slice(0, 200)}`);
+          return null;
+        }
+
+        const payload = (await response.json()) as {
+          choices?: Array<{ message?: { content?: unknown } }>;
+        };
+        const content = payload.choices?.[0]?.message?.content;
+        if (typeof content === "string") return content;
+        break;
+      } catch (error) {
+        console.warn(`[moderation] ${model} request failed`, error);
+        break;
       }
-      return null;
     }
   }
 

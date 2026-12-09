@@ -140,7 +140,8 @@ UPLOAD_DIR="uploads"
 # Optional: auto-moderation of submitted posts (OpenRouter)
 MODERATION_ENABLED="true"
 OPENROUTER_API_KEY="sk-or-..."
-MODERATION_MODEL="google/gemma-3-27b-it:free"
+MODERATION_MODEL="google/gemma-4-31b-it:free"
+MODERATION_FALLBACK_MODELS="nvidia/nemotron-3.5-super-vl:free,google/gemma-4-26b-a4b-it:free"
 MODERATION_CONFIDENCE="0.7"
 ```
 
